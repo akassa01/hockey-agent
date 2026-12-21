@@ -22,5 +22,14 @@
       "api.nhle.com",
       "search.d3.nhle.com"
     ]
+  },
+  "mcpServers": {
+    "hockey": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/mcp-server.mjs"],
+      "env": {
+        "HOCKEY_AGENT_DB": "${CLAUDE_PLUGIN_DATA}/cache.db"
+      }
+    }
   }
 }
