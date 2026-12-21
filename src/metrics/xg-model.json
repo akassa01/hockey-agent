@@ -1,0 +1,131 @@
+{
+  "version": 2,
+  "trainedOn": [
+    "20242025",
+    "20252026"
+  ],
+  "features": [
+    "intercept",
+    "distance_10ft",
+    "distance_past_10ft",
+    "distance_past_20ft",
+    "distance_past_35ft",
+    "distance_past_55ft",
+    "angle_10deg",
+    "angle_past_30deg",
+    "angle_past_60deg",
+    "type_snap",
+    "type_slap",
+    "type_backhand",
+    "type_tip-in",
+    "type_deflected",
+    "type_wrap-around",
+    "rebound_save_quick",
+    "rebound_save",
+    "rebound_miss",
+    "rebound_block",
+    "rush",
+    "power_play",
+    "short_handed"
+  ],
+  "coefficients": [
+    0.342962,
+    -1.877704,
+    1.746206,
+    -0.535746,
+    -0.088285,
+    0.350923,
+    -0.05109,
+    -0.20154,
+    0.010531,
+    0.305843,
+    0.464367,
+    -0.40012,
+    -0.927491,
+    -0.541754,
+    -1.143052,
+    -1.814969,
+    0.53261,
+    -0.061671,
+    -0.461957,
+    -0.834596,
+    0.246683,
+    0.238815
+  ],
+  "emptyNetRate": 0.5361,
+  "evaluation": {
+    "trainSeason": "20242025",
+    "testSeason": "20252026",
+    "testShots": 111099,
+    "testGoals": 7578,
+    "testExpectedGoals": 7931.1,
+    "logLoss": 0.222,
+    "baselineLogLoss": 0.249,
+    "auc": 0.7553,
+    "emptyNetShots": 992,
+    "emptyNetGoals": 508,
+    "emptyNetExpectedGoals": 557.1,
+    "calibration": [
+      {
+        "bin": 1,
+        "shots": 11110,
+        "expected": 70.5,
+        "actual": 64
+      },
+      {
+        "bin": 2,
+        "shots": 11110,
+        "expected": 149,
+        "actual": 156
+      },
+      {
+        "bin": 3,
+        "shots": 11110,
+        "expected": 229.5,
+        "actual": 216
+      },
+      {
+        "bin": 4,
+        "shots": 11110,
+        "expected": 347.1,
+        "actual": 307
+      },
+      {
+        "bin": 5,
+        "shots": 11110,
+        "expected": 488.6,
+        "actual": 447
+      },
+      {
+        "bin": 6,
+        "shots": 11110,
+        "expected": 653,
+        "actual": 639
+      },
+      {
+        "bin": 7,
+        "shots": 11110,
+        "expected": 833.4,
+        "actual": 837
+      },
+      {
+        "bin": 8,
+        "shots": 11110,
+        "expected": 1070.8,
+        "actual": 1164
+      },
+      {
+        "bin": 9,
+        "shots": 11110,
+        "expected": 1482.3,
+        "actual": 1523
+      },
+      {
+        "bin": 10,
+        "shots": 11109,
+        "expected": 2606.8,
+        "actual": 2225
+      }
+    ]
+  }
+}
