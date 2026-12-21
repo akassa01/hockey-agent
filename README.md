@@ -2,15 +2,42 @@
 
 An open source hockey analytics agent that shows its work. Ask a question in plain English. The agent pulls NHL data, runs the analysis, and explains its method, so you can check every number.
 
-Built with the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview).
-
 ## Status
 
 Early. The agent can list games, read every shot attempt in a game, and read standings. Tested metrics (Corsi, Fenwick, expected goals) come next, each validated against published numbers.
 
-## Quick start
+## Install as a Claude Code plugin
 
-Requires Node.js 24 or later and pnpm.
+Use this if you have Claude Code. It runs on your own Claude account, so you don't need an API key. Requires Node.js 24 or later.
+
+```bash
+claude plugin marketplace add akassa01/hockey-agent
+```
+
+```bash
+claude plugin install hockey-agent@hockey-agent
+```
+
+Then ask Claude Code a question, such as "How many 5v5 shot attempts did each team have in Chicago's game on December 18, 2026?"
+
+## Use the MCP server in another client
+
+The server is a single file with no dependencies: `dist/mcp-server.mjs`. Add it to any MCP client, such as Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "nhl": {
+      "command": "node",
+      "args": ["/path/to/hockey-agent/dist/mcp-server.mjs"]
+    }
+  }
+}
+```
+
+## Run the standalone agent
+
+Use this for scripts and automation. It needs an Anthropic API key.
 
 ```bash
 pnpm install
@@ -28,16 +55,16 @@ Each run prints its cost. The default spending cap is $0.50 per question.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `HOCKEY_AGENT_MODEL` | `claude-sonnet-5-5` | Model the agent uses. |
+| `HOCKEY_AGENT_MODEL` | `claude-sonnet-5-5` | Model the standalone agent uses. |
 | `HOCKEY_AGENT_MAX_USD` | `0.50` | Spending cap for one question. |
-| `HOCKEY_AGENT_DB` | `data/cache.db` | SQLite cache for API responses. |
+| `HOCKEY_AGENT_DB` | `~/.cache/hockey-agent/cache.db` | SQLite cache for API responses. The plugin uses its own data folder. |
 
 ## How it works
 
 - `src/nhl/client.ts` reads the unofficial NHL API at `api-web.nhle.com`. It caches finished games in SQLite permanently, and live data for 30 seconds to 5 minutes.
 - `src/nhl/shots.ts` turns play-by-play data into one row per shot attempt. It decodes game strength (such as 5v4) and normalizes coordinates so the shooting team always attacks toward +x.
-- `src/tools.ts` exposes the data to the agent as MCP tools.
-- `src/cli.ts` runs the agent. It has no file or shell access, only the NHL tools.
+- `src/tools/definitions.ts` defines the tools once. `src/mcp/` serves them as a standalone MCP server, and `src/tools/sdk.ts` serves them to the standalone agent.
+- `skills/hockey-analyst/SKILL.md` holds the analyst instructions. The plugin loads it as a skill, and the standalone agent uses it as its system prompt.
 
 ## Development
 
@@ -47,6 +74,22 @@ pnpm test
 
 ```bash
 pnpm typecheck
+```
+
+```bash
+pnpm build
+```
+
+```bash
+pnpm validate
+```
+
+`pnpm build` bundles the MCP server into `dist/mcp-server.mjs`. Plugins install from git without running `pnpm install`, so commit the rebuilt bundle with any change under `src/`.
+
+To try your local copy as a plugin without installing it:
+
+```bash
+claude --plugin-dir .
 ```
 
 ## Data source

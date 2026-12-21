@@ -1,0 +1,15 @@
+{
+  "name": "hockey-agent",
+  "description": "NHL analytics tools for Claude Code: real data with a checkable method.",
+  "owner": {
+    "name": "Arman Kassam"
+  },
+  "plugins": [
+    {
+      "name": "hockey-agent",
+      "description": "NHL analytics with real data and a checkable method: games, standings, and every shot attempt with rink coordinates.",
+      "source": "./",
+      "category": "data"
+    }
+  ]
+}

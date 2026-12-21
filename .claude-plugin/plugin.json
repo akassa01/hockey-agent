@@ -1,0 +1,10 @@
+{
+  "name": "hockey-agent",
+  "description": "NHL analytics with real data and a checkable method: games, standings, and every shot attempt with rink coordinates.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Arman Kassam"
+  },
+  "license": "MIT",
+  "keywords": ["hockey", "nhl", "sports", "analytics", "mcp"]
+}
