@@ -2,7 +2,7 @@
   "name": "hockey-agent",
   "displayName": "Hockey Agent",
   "description": "NHL analytics with real data and a checkable method: games, standings, every shot attempt, expected goals, and skater and goalie metrics.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "Arman Kassam"
   },
