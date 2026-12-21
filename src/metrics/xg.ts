@@ -1,5 +1,7 @@
 import type { Shot } from "../nhl/shots.ts";
 import { predict } from "./logistic.ts";
+import trainedModel from "./xg-model.json" with { type: "json" };
+import type { ScoredShot } from "./shotMetrics.ts";
 
 /** Shot types with their own coefficient. Wrist shots, and anything rare or unknown, are the baseline. */
 const SHOT_TYPES = ["snap", "slap", "backhand", "tip-in", "deflected", "wrap-around"] as const;
@@ -82,4 +84,15 @@ export function expectedGoal(model: XgModel, shot: Shot): number | null {
   }
   if (shot.emptyNet) return model.emptyNetRate;
   return predict(model.coefficients, shotFeatures(shot));
+}
+
+/** The shipped model, trained by scripts/train-xg.ts. */
+export const XG_MODEL: XgModel = trainedModel;
+
+/** Adds an expected-goal value to each shot, rounded to 3 decimals. */
+export function scoreShots(shots: Shot[], model: XgModel = XG_MODEL): ScoredShot[] {
+  return shots.map((shot) => {
+    const xg = expectedGoal(model, shot);
+    return { ...shot, xg: xg === null ? null : Math.round(xg * 1000) / 1000 };
+  });
 }
