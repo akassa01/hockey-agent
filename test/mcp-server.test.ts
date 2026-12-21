@@ -28,7 +28,7 @@ afterEach(() => cache.close());
 
 async function connect(fetch: (url: string) => Promise<Response>) {
   cache = new HttpCache(":memory:");
-  const server = createNhlMcpServer(new NhlClient({ cache, fetch }));
+  const server = createNhlMcpServer(new NhlClient({ cache, fetch, maxRetries: 0 }));
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: "test", version: "0.0.0" });

@@ -19,6 +19,24 @@ export interface NhlClientOptions {
   now?: () => number;
   /** Minimum gap between network requests, to stay polite to the API. Cache hits skip it. */
   minIntervalMs?: number;
+  /** Retries after a 429, a 5xx, or a network error before giving up. */
+  maxRetries?: number;
+  /** Waits between retries. Tests replace it to skip real delays. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const RETRY_BASE_MS = 1_000;
+const RETRY_CAP_MS = 60_000;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+/** Honors a Retry-After header in seconds, else doubles from one second, capped at a minute. */
+function retryDelayMs(attempt: number, response?: Response): number {
+  const header = Number(response?.headers.get("retry-after"));
+  if (Number.isFinite(header) && header > 0) return Math.min(header * 1_000, RETRY_CAP_MS);
+  return Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_CAP_MS);
 }
 
 /** Reads the NHL API and caches responses, so finished games are fetched once. */
@@ -27,6 +45,8 @@ export class NhlClient {
   private readonly fetchFn: (url: string) => Promise<Response>;
   private readonly now: () => number;
   private readonly minIntervalMs: number;
+  private readonly maxRetries: number;
+  private readonly sleep: (ms: number) => Promise<void>;
   private nextSlot: Promise<void> = Promise.resolve();
 
   constructor(options: NhlClientOptions) {
@@ -34,6 +54,8 @@ export class NhlClient {
     this.fetchFn = options.fetch ?? ((url) => fetch(url));
     this.now = options.now ?? Date.now;
     this.minIntervalMs = options.minIntervalMs ?? (options.fetch ? 0 : 200);
+    this.maxRetries = options.maxRetries ?? 5;
+    this.sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   }
 
   /** A team's games in one season, such as "20252026". Includes preseason and playoffs. */
@@ -75,14 +97,29 @@ export class NhlClient {
       if (ttl === null || this.now() - cached.fetchedAt < ttl) return body;
     }
 
-    await this.waitForSlot();
-    const response = await this.fetchFn(url);
-    if (!response.ok) {
-      throw new Error(`NHL API returned ${response.status} for ${path}`);
-    }
-    const text = await response.text();
+    const text = await this.fetchWithRetry(url, path);
     this.cache.set(url, text, this.now());
     return JSON.parse(text) as T;
+  }
+
+  /** Fetches one URL, retrying rate limits, server errors, and network errors with backoff. */
+  private async fetchWithRetry(url: string, path: string): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      await this.waitForSlot();
+      let response: Response;
+      try {
+        response = await this.fetchFn(url);
+      } catch (error) {
+        if (attempt >= this.maxRetries) throw error;
+        await this.sleep(retryDelayMs(attempt));
+        continue;
+      }
+      if (response.ok) return response.text();
+      if (!isRetryableStatus(response.status) || attempt >= this.maxRetries) {
+        throw new Error(`NHL API returned ${response.status} for ${path}`);
+      }
+      await this.sleep(retryDelayMs(attempt, response));
+    }
   }
 
   /** Spaces out network requests, even when callers run them concurrently. */
