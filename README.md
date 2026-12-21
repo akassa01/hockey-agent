@@ -4,7 +4,7 @@ An open source hockey analytics agent that shows its work. Ask a question in pla
 
 ## Status
 
-Early. The agent can list games, read every shot attempt in a game, and read standings. It reports Corsi, Fenwick, and expected goals (xG) for games and team seasons.
+Early. The agent can list games, read every shot attempt in a game, and read standings. It reports Corsi, Fenwick, and expected goals (xG) for games, team seasons, and skaters. Skater metrics include time on ice, on-ice shares, individual shots, and rates per 60 minutes.
 
 The xG model is a logistic regression trained on the 2024-25 and 2025-26 regular seasons. On those seasons its log loss and AUC match MoneyPuck's, and team totals correlate at 0.94 and 0.97. To rerun the comparison, see `scripts/compare-moneypuck.ts`.
 
@@ -65,6 +65,7 @@ Each run prints its cost. The default spending cap is $0.50 per question.
 
 - `src/nhl/client.ts` reads the unofficial NHL API at `api-web.nhle.com`. It caches finished games in SQLite permanently, and live data for 30 seconds to 5 minutes.
 - `src/nhl/shots.ts` turns play-by-play data into one row per shot attempt. It decodes game strength (such as 5v4) and normalizes coordinates so the shooting team always attacks toward +x.
+- `src/nhl/shifts.ts` reads the NHL's shift charts at `api.nhle.com/stats`. `src/metrics/playerMetrics.ts` uses them to credit each shot to the skaters on the ice and to count time on ice by game state. To check the results against the NHL's game logs, run `scripts/check-player-metrics.ts`.
 - `src/metrics/` counts shot attempts by game state and scores each unblocked shot with the xG model in `xg-model.json`. To retrain it, run `scripts/download-seasons.ts`, then `scripts/train-xg.ts`.
 - `src/tools/definitions.ts` defines the tools once. `src/mcp/` serves them as a standalone MCP server, and `src/tools/sdk.ts` serves them to the standalone agent.
 - `skills/hockey-analyst/SKILL.md` holds the analyst instructions. The plugin loads it as a skill, and the standalone agent uses it as its system prompt.

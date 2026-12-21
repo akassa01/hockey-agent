@@ -9,8 +9,15 @@ import {
   shooterLines,
   teamCounts,
 } from "../metrics/shotMetrics.ts";
+import {
+  addPlayerTotals,
+  type PlayerTotals,
+  per60,
+  playerGameTotals,
+} from "../metrics/playerMetrics.ts";
 import { scoreShots } from "../metrics/xg.ts";
 import type { NhlClient } from "../nhl/client.ts";
+import { parseShifts } from "../nhl/shifts.ts";
 import { extractShots } from "../nhl/shots.ts";
 import { FINAL_STATES } from "../nhl/types.ts";
 
@@ -53,6 +60,58 @@ function gameMetrics(shots: ScoredShot[], away: string, home: string, filter: (t
     teams: [team(away), team(home)],
     shooters: shooterLines(shots, filter).slice(0, MAX_SHOOTERS),
   };
+}
+
+const season = z
+  .string()
+  .regex(/^\d{8}$/, "Use 8 digits, such as 20252026.")
+  .describe("Season, such as 20252026.");
+
+function round(n: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+function clockSeconds(clock: string): number {
+  const [min = 0, sec = 0] = clock.split(":").map(Number);
+  return min * 60 + sec;
+}
+
+/** One skater's totals, shaped for the model: shares, rates per 60, and rounded xG. */
+function playerRow(t: PlayerTotals) {
+  const toi = t.toiSeconds;
+  return {
+    playerId: t.playerId,
+    name: t.name,
+    team: t.team,
+    position: t.position,
+    toiMinutes: round(toi / 60, 1),
+    onIce: { ...roundCounts(t.onIce), ...shares(t.onIce) },
+    individual: { ...t.individual, ixg: round(t.individual.ixg, 2) },
+    per60: {
+      cf: per60(t.onIce.cf, toi),
+      ca: per60(t.onIce.ca, toi),
+      xgf: per60(t.onIce.xgf, toi),
+      xga: per60(t.onIce.xga, toi),
+      icf: per60(t.individual.icf, toi),
+      ixg: per60(t.individual.ixg, toi),
+      goals: per60(t.individual.goals, toi),
+    },
+  };
+}
+
+/** Per-skater totals for one finished or live game, or null when the NHL has no shifts for it. */
+async function gamePlayerTotals(
+  client: NhlClient,
+  gameId: number,
+  filter: (typeof STRENGTHS)[number],
+) {
+  const game = await client.playByPlay(gameId);
+  const final = FINAL_STATES.has(game.gameState);
+  const shifts = parseShifts(await client.shiftCharts(gameId, final));
+  if (shifts.length === 0) return { game, final, players: null };
+  const shots = scoreShots(extractShots(game));
+  return { game, final, players: playerGameTotals(game, shots, shifts, filter) };
 }
 
 export function nhlTools(client: NhlClient): AnyToolSpec[] {
@@ -121,10 +180,7 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
           .string()
           .regex(/^[A-Z]{3}$/, "Use a 3-letter team abbreviation, such as TOR.")
           .describe("Team abbreviation, such as TOR."),
-        season: z
-          .string()
-          .regex(/^\d{8}$/, "Use 8 digits, such as 20252026.")
-          .describe("Season, such as 20252026."),
+        season,
         strength,
       },
       handler: async ({ team, season, strength }) => {
@@ -147,6 +203,102 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
           ...roundCounts(counts),
           ...shares(counts),
           shooters: shooterLines(allShots, strength, team).slice(0, MAX_SHOOTERS),
+        };
+      },
+    }),
+    defineTool({
+      name: "find_player",
+      description:
+        "Find NHL players by name, active or retired. Returns player IDs, positions, and current or last teams. Use the player ID with get_player_metrics.",
+      inputSchema: {
+        name: z.string().min(2).describe("Full or partial player name, such as \"Matthews\"."),
+      },
+      handler: async ({ name }) => {
+        const results = await client.searchPlayers(name, 10);
+        return results.map((p) => ({
+          playerId: Number(p.playerId),
+          name: p.name,
+          position: p.positionCode,
+          team: p.teamAbbrev ?? p.lastTeamAbbrev,
+          active: p.active,
+          lastSeason: p.lastSeasonId,
+        }));
+      },
+    }),
+    defineTool({
+      name: "get_game_player_metrics",
+      description:
+        "Get every skater's metrics in one game at a game state: time on ice (toiMinutes), on-ice shot attempts, unblocked attempts, shots, goals, and expected goals for and against with shares (cfPct, xgfPct), the skater's own shots (icf, iff, isf, goals, ixg), and rates per 60 minutes. On-ice means the player was on the ice when the shot happened, from the NHL's shift charts. Goalies are left out.",
+      inputSchema: {
+        gameId: z.number().int().describe("Game ID from get_games."),
+        strength,
+      },
+      handler: async ({ gameId, strength }) => {
+        const { game, players } = await gamePlayerTotals(client, gameId, strength);
+        if (!players) {
+          throw new Error(`The NHL has no shift charts for game ${gameId} yet, so on-ice metrics are unavailable.`);
+        }
+        const order = [game.awayTeam.abbrev, game.homeTeam.abbrev];
+        return {
+          gameId: game.id,
+          date: game.gameDate,
+          state: game.gameState,
+          strength,
+          players: players
+            .sort((a, b) => order.indexOf(a.team) - order.indexOf(b.team) || b.toiSeconds - a.toiSeconds)
+            .map(playerRow),
+        };
+      },
+    }),
+    defineTool({
+      name: "get_player_metrics",
+      description:
+        "Get one skater's regular season. Returns official box-score totals for all situations (games, goals, assists, points, plus-minus, shots, time on ice) and, at the requested game state, time on ice, on-ice shot metrics and expected goals with shares, the skater's own shots and expected goals, and rates per 60 minutes. Games without NHL shift charts are left out of the on-ice metrics and counted in gamesMissingShifts. The first call for a season fetches two files for each game, which can take a minute.",
+      inputSchema: {
+        playerId: z.number().int().describe("Player ID from find_player."),
+        season,
+        strength,
+      },
+      handler: async ({ playerId, season, strength }) => {
+        const { gameLog } = await client.playerGameLog(playerId, season);
+        const games = [...gameLog].sort((a, b) => a.gameDate.localeCompare(b.gameDate));
+        let total: PlayerTotals | undefined;
+        let measured = 0;
+        const missingShifts: number[] = [];
+        for (const g of games) {
+          const { final, players } = await gamePlayerTotals(client, g.gameId, strength);
+          if (!final) continue;
+          if (!players) {
+            missingShifts.push(g.gameId);
+            continue;
+          }
+          measured++;
+          const line = players.find((p) => p.playerId === playerId);
+          if (!line) continue;
+          total = total ? addPlayerTotals(total, line) : line;
+        }
+        const sum = (key: "goals" | "assists" | "points" | "plusMinus" | "powerPlayGoals" | "shots" | "pim") =>
+          games.reduce((n, g) => n + g[key], 0);
+        return {
+          playerId,
+          season,
+          strength,
+          firstGame: games[0]?.gameDate ?? null,
+          lastGame: games.at(-1)?.gameDate ?? null,
+          boxScore: {
+            games: games.length,
+            goals: sum("goals"),
+            assists: sum("assists"),
+            points: sum("points"),
+            plusMinus: sum("plusMinus"),
+            powerPlayGoals: sum("powerPlayGoals"),
+            shots: sum("shots"),
+            pim: sum("pim"),
+            toiMinutes: round(games.reduce((n, g) => n + clockSeconds(g.toi), 0) / 60, 1),
+          },
+          gamesMeasured: measured,
+          gamesMissingShifts: missingShifts,
+          ...(total ? playerRow(total) : { onIce: null }),
         };
       },
     }),

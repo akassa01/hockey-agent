@@ -69,10 +69,21 @@ export function matchesStrength(shot: Shot, team: string, filter: StrengthFilter
   if (filter === "all") return true;
   const skaters = teamSkaters(shot, team);
   if (!skaters) return false;
-  const [own, opp] = skaters;
+  return matchesSkaters(filter, skaters[0], skaters[1], shot.emptyNet);
+}
+
+/** Whether a game state, from one team's side, passes a strength filter. */
+export function matchesSkaters(
+  filter: StrengthFilter,
+  own: number,
+  opp: number,
+  emptyNet: boolean,
+): boolean {
   switch (filter) {
+    case "all":
+      return true;
     case "5v5":
-      return own === 5 && opp === 5 && !shot.emptyNet;
+      return own === 5 && opp === 5 && !emptyNet;
     case "even":
       return own === opp;
     case "pp":
@@ -86,27 +97,30 @@ export function matchesStrength(shot: Shot, team: string, filter: StrengthFilter
 export function teamCounts(shots: ScoredShot[], team: string, filter: StrengthFilter): Counts {
   const c = emptyCounts();
   for (const shot of shots) {
-    if (!matchesStrength(shot, team, filter)) continue;
-    const isFor = shot.team === team;
-    const unblocked = shot.result !== "blocked-shot";
-    const onNet = shot.result === "goal" || shot.result === "shot-on-goal";
-    const goal = shot.result === "goal";
-    const xg = shot.xg ?? 0;
-    if (isFor) {
-      c.cf++;
-      if (unblocked) c.ff++;
-      if (onNet) c.sf++;
-      if (goal) c.gf++;
-      c.xgf += xg;
-    } else {
-      c.ca++;
-      if (unblocked) c.fa++;
-      if (onNet) c.sa++;
-      if (goal) c.ga++;
-      c.xga += xg;
-    }
+    if (matchesStrength(shot, team, filter)) countShot(c, shot, team);
   }
   return c;
+}
+
+/** Adds one shot to `c`, from the named team's side. */
+export function countShot(c: Counts, shot: ScoredShot, team: string): void {
+  const unblocked = shot.result !== "blocked-shot";
+  const onNet = shot.result === "goal" || shot.result === "shot-on-goal";
+  const goal = shot.result === "goal";
+  const xg = shot.xg ?? 0;
+  if (shot.team === team) {
+    c.cf++;
+    if (unblocked) c.ff++;
+    if (onNet) c.sf++;
+    if (goal) c.gf++;
+    c.xgf += xg;
+  } else {
+    c.ca++;
+    if (unblocked) c.fa++;
+    if (onNet) c.sa++;
+    if (goal) c.ga++;
+    c.xga += xg;
+  }
 }
 
 export interface ShooterLine {

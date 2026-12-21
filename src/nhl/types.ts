@@ -95,4 +95,55 @@ export interface ClubSchedule {
   games: ClubScheduleGame[];
 }
 
+// Shift charts come from a second host, api.nhle.com/stats/rest/en.
+
+/** 517 is a shift. 505 marks a goal and has no duration. */
+export const SHIFT_TYPE_CODE = 517;
+
+export interface ShiftChartRow {
+  playerId: number;
+  teamAbbrev: string;
+  period: number;
+  /** Elapsed time in the period, "mm:ss". */
+  startTime: string;
+  endTime: string;
+  typeCode: number;
+}
+
+export interface ShiftChart {
+  data: ShiftChartRow[];
+}
+
+export interface PlayerGameLogRow {
+  gameId: number;
+  teamAbbrev: string;
+  gameDate: string;
+  goals: number;
+  assists: number;
+  points: number;
+  plusMinus: number;
+  powerPlayGoals: number;
+  shots: number;
+  pim: number;
+  /** Time on ice, "mm:ss". */
+  toi: string;
+}
+
+export interface PlayerGameLog {
+  gameLog: PlayerGameLogRow[];
+}
+
+// Player search comes from a third host, search.d3.nhle.com.
+
+export interface PlayerSearchResult {
+  playerId: string;
+  name: string;
+  positionCode: string;
+  teamAbbrev: string | null;
+  lastTeamAbbrev: string | null;
+  lastSeasonId: string | null;
+  sweaterNumber: number | null;
+  active: boolean;
+}
+
 export const FINAL_STATES: ReadonlySet<GameState> = new Set(["OFF", "FINAL"]);

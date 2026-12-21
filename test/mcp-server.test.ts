@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HttpCache } from "../src/db/cache.ts";
 import { createNhlMcpServer } from "../src/mcp/server.ts";
 import { NhlClient } from "../src/nhl/client.ts";
-import { game } from "./fixtures.ts";
+import { game, shiftChart } from "./fixtures.ts";
 
 const standings = {
   standings: [
@@ -42,26 +42,48 @@ describe("MCP server", () => {
     const client = await connect(async () => new Response("{}"));
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "find_player",
       "get_game_metrics",
+      "get_game_player_metrics",
       "get_game_shots",
       "get_games",
+      "get_player_metrics",
       "get_standings",
       "get_team_metrics",
     ]);
   });
 
-  async function call(name: string, args: Record<string, unknown>) {
+  async function callRaw(name: string, args: Record<string, unknown>, shifts = shiftChart) {
     const client = await connect(async (url) => {
       if (url.includes("/club-schedule-season/OTT/20262027")) {
         return new Response(JSON.stringify(schedule));
       }
       if (url.includes("/gamecenter/1/play-by-play")) return new Response(JSON.stringify(game));
+      if (url.includes("/shiftcharts?cayenneExp=gameId=1")) return new Response(JSON.stringify(shifts));
+      if (url.includes("/player/200/game-log/20262027/2")) return new Response(JSON.stringify(gameLog));
+      if (url.includes("/search/player?") && url.includes("q=Scorer")) {
+        return new Response(JSON.stringify(search));
+      }
       return new Response("", { status: 404 });
     });
     const result = await client.callTool({ name, arguments: args });
     const [content] = result.content as Array<{ type: string; text: string }>;
-    return JSON.parse(content!.text);
+    return { isError: result.isError === true, text: content!.text };
   }
+
+  async function call(name: string, args: Record<string, unknown>) {
+    return JSON.parse((await callRaw(name, args)).text);
+  }
+
+  const gameLog = {
+    gameLog: [
+      { gameId: 1, teamAbbrev: "OTT", gameDate: "2026-12-18", goals: 1, assists: 0, points: 1, plusMinus: 0, powerPlayGoals: 1, shots: 1, pim: 2, toi: "03:00" },
+    ],
+  };
+
+  const search = [
+    { playerId: "200", name: "Home Scorer", positionCode: "L", teamAbbrev: "OTT", lastTeamAbbrev: "OTT", lastSeasonId: "20262027", sweaterNumber: 9, active: true },
+  ];
 
   const schedule = {
     games: [
@@ -95,6 +117,43 @@ describe("MCP server", () => {
     const result = await call("get_team_metrics", { team: "OTT", season: "20262027", strength: "all" });
     expect(result).toMatchObject({ team: "OTT", games: 1, firstGame: "2026-12-18", cf: 1, ca: 1, gf: 1 });
     expect(result.shooters.map((s: { team: string }) => s.team)).toEqual(["OTT"]);
+  });
+
+  it("finds players by name", async () => {
+    expect(await call("find_player", { name: "Scorer" })).toEqual([
+      { playerId: 200, name: "Home Scorer", position: "L", team: "OTT", active: true, lastSeason: "20262027" },
+    ]);
+  });
+
+  it("returns every skater's on-ice and individual metrics in one game", async () => {
+    const result = await call("get_game_player_metrics", { gameId: 1, strength: "all" });
+    expect(result.players.map((p: { playerId: number }) => p.playerId)).toEqual([100, 101, 200]);
+    expect(result.players[2]).toMatchObject({
+      name: "Home Scorer",
+      toiMinutes: 3,
+      onIce: { cf: 1, ca: 1, gf: 1, cfPct: 50, gfPct: 100 },
+      individual: { goals: 1 },
+      per60: { cf: 20, ca: 20 },
+    });
+  });
+
+  it("reports a game without shift charts as an error", async () => {
+    const result = await callRaw("get_game_player_metrics", { gameId: 1 }, { data: [] });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("no shift charts");
+  });
+
+  it("returns a player's season with box-score totals and on-ice metrics", async () => {
+    const result = await call("get_player_metrics", { playerId: 200, season: "20262027", strength: "all" });
+    expect(result).toMatchObject({
+      playerId: 200,
+      name: "Home Scorer",
+      boxScore: { games: 1, goals: 1, points: 1, toiMinutes: 3 },
+      gamesMeasured: 1,
+      gamesMissingShifts: [],
+      toiMinutes: 3,
+      onIce: { cf: 1, ca: 1, gf: 1 },
+    });
   });
 
   it("returns compact standings rows", async () => {
