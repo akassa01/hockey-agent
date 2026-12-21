@@ -63,7 +63,7 @@ Each run prints its cost. The default spending cap is $0.50 per question.
 
 ## How it works
 
-- `src/nhl/client.ts` reads the unofficial NHL API at `api-web.nhle.com`. It caches finished games in SQLite permanently, and live data for 30 seconds to 5 minutes.
+- `src/nhl/client.ts` reads the unofficial NHL API. It caches finished games in SQLite permanently, and other responses for 30 seconds to a day.
 - `src/nhl/shots.ts` turns play-by-play data into one row per shot attempt. It decodes game strength (such as 5v4) and normalizes coordinates so the shooting team always attacks toward +x.
 - `src/nhl/shifts.ts` reads the NHL's shift charts at `api.nhle.com/stats`. `src/metrics/playerMetrics.ts` uses them to credit each shot to the skaters on the ice and to count time on ice by game state. To check the results against the NHL's game logs, run `scripts/check-player-metrics.ts`.
 - `src/metrics/goalieMetrics.ts` credits each unblocked shot to the goalie in net and computes GSAx. Danger bins split shots by xG at 0.08 and 0.20. To check shots and goals against with the NHL's goalie game logs, and GSAx with MoneyPuck, run `scripts/check-goalie-metrics.ts`.
@@ -97,9 +97,24 @@ To try your local copy as a plugin without installing it:
 claude --plugin-dir .
 ```
 
+## Data and privacy
+
+This section lists everything the plugin runs, fetches, sends, and stores.
+
+- **Runs:** one local MCP server, `node dist/mcp-server.mjs`. It's a bundle of `src/` and its dependencies, built by `scripts/build.mjs` without minification. It runs no other programs and doesn't change Claude Code settings or permissions.
+- **Fetches:** public NHL data over HTTPS from three hosts, and nothing else:
+  - `api-web.nhle.com`: schedules, scores, play-by-play, standings, and player game logs.
+  - `api.nhle.com/stats`: shift charts.
+  - `search.d3.nhle.com`: player search.
+- **Sends:** only the request URLs for that data. These carry game IDs, player IDs, team abbreviations, dates, and, for player search, the name you search for. The plugin sends no personal data, prompts, or usage data, and it has no telemetry.
+- **Stores:** API responses in a local SQLite cache, in the plugin's data folder (`${CLAUDE_PLUGIN_DATA}/cache.db`). Finished games stay cached permanently. Other responses expire after 30 seconds to a day, depending on how often they change. To clear the cache, delete that file.
+- **Credentials:** none. The plugin needs no API key or account.
+
+The standalone agent (`pnpm ask`) also calls the Claude API with your `ANTHROPIC_API_KEY`. The plugin doesn't.
+
 ## Data source
 
-The NHL API is unofficial and undocumented, and it can change without notice. This project isn't affiliated with the NHL.
+The NHL API is unofficial and undocumented, and it can change without notice. This project isn't affiliated with or endorsed by the NHL. NHL and team names are trademarks of their owners.
 
 ## License
 

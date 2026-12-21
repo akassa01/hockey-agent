@@ -10,7 +10,7 @@ Open source NHL analytics agent, shipped as a Claude Code plugin (main path) and
 
 ## Invariants
 
-- `dist/mcp-server.mjs` is committed. Plugins install from git without `pnpm install`, so rebuild and commit it with every change under `src/`.
+- `dist/mcp-server.mjs` is committed. Plugins install from git without `pnpm install`, so rebuild and commit it with every change under `src/`. Don't minify it: the plugin directory review requires readable code. CI fails if it's stale.
 - Define tools once in `src/tools/definitions.ts`. `src/mcp/server.ts` and `src/tools/sdk.ts` are thin adapters.
 - The analyst prompt lives only in `skills/hockey-analyst/SKILL.md`. The CLI reads it as its system prompt.
 - Numbers come from tested functions, not model-written code. Validate metrics against published values (MoneyPuck, Natural Stat Trick).

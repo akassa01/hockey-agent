@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "hockey-agent",
-      "description": "NHL analytics with real data and a checkable method: games, standings, and every shot attempt with rink coordinates.",
+      "description": "NHL analytics with real data and a checkable method: games, standings, every shot attempt, expected goals, and skater and goalie metrics.",
       "source": "./",
       "category": "data"
     }

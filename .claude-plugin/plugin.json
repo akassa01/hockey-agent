@@ -1,10 +1,19 @@
 {
   "name": "hockey-agent",
-  "description": "NHL analytics with real data and a checkable method: games, standings, and every shot attempt with rink coordinates.",
-  "version": "0.1.0",
+  "displayName": "Hockey Agent",
+  "description": "NHL analytics with real data and a checkable method: games, standings, every shot attempt, expected goals, and skater and goalie metrics.",
+  "version": "0.2.0",
   "author": {
     "name": "Arman Kassam"
   },
+  "homepage": "https://github.com/akassa01/hockey-agent",
+  "repository": "https://github.com/akassa01/hockey-agent",
   "license": "MIT",
-  "keywords": ["hockey", "nhl", "sports", "analytics", "mcp"]
+  "keywords": [
+    "hockey",
+    "nhl",
+    "sports",
+    "analytics",
+    "expected-goals"
+  ]
 }

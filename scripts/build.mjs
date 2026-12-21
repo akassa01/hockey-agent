@@ -1,5 +1,6 @@
 // Bundles the MCP server into one file with no runtime dependencies.
 // Plugins install from git without running `pnpm install`, so dist/ is committed.
+// It isn't minified, so reviewers and users can read the code that runs.
 import { build } from "esbuild";
 
 await build({
@@ -9,7 +10,7 @@ await build({
   platform: "node",
   format: "esm",
   target: "node24",
-  minify: true,
+  minify: false,
   legalComments: "eof",
   banner: {
     js: [

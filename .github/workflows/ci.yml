@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm typecheck
+
+      - run: pnpm test
+
+      # Plugins install from git, so the committed bundle must match the source.
+      - name: Check that dist/ is up to date
+        run: |
+          pnpm build
+          git diff --exit-code dist/ || (echo "Run pnpm build and commit dist/mcp-server.mjs." && exit 1)
+
+      # The directory profile needs Claude Code 2.1.305 or later.
+      - name: Validate the plugin for the directory
+        run: npx -y @anthropic-ai/claude-code@latest plugin validate . --profile directory --strict
