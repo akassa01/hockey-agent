@@ -2,7 +2,7 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type { NhlClient } from "../nhl/client.ts";
 import { nhlTools, runTool } from "./definitions.ts";
 
-export const SDK_SERVER_NAME = "nhl";
+export const SDK_SERVER_NAME = "hockey";
 
 /** Serves the NHL tools in-process for the Agent SDK CLI. */
 export function createNhlSdkServer(client: NhlClient) {
@@ -10,7 +10,7 @@ export function createNhlSdkServer(client: NhlClient) {
   return {
     server: createSdkMcpServer({
       name: SDK_SERVER_NAME,
-      version: "0.1.0",
+      version: "0.2.0",
       alwaysLoad: true,
       tools: specs.map((spec) =>
         tool(spec.name, spec.description, spec.inputSchema, (args) => runTool(spec, args), {

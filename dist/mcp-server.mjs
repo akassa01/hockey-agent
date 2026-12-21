@@ -37880,7 +37880,7 @@ async function runTool(spec, args) {
 
 // src/mcp/server.ts
 function createNhlMcpServer(client) {
-  const server2 = new McpServer({ name: "hockey-agent", version: "0.1.0" });
+  const server2 = new McpServer({ name: "hockey-agent", version: "0.2.0" });
   for (const spec of nhlTools(client)) {
     server2.registerTool(
       spec.name,

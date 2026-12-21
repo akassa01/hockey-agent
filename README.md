@@ -29,7 +29,7 @@ The server is a single file with no dependencies: `dist/mcp-server.mjs`. Add it 
 ```json
 {
   "mcpServers": {
-    "nhl": {
+    "hockey": {
       "command": "node",
       "args": ["/path/to/hockey-agent/dist/mcp-server.mjs"]
     }
