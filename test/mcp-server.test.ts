@@ -48,6 +48,7 @@ describe("MCP server", () => {
       "get_game_shots",
       "get_games",
       "get_goalie_metrics",
+      "get_line_combinations",
       "get_player_metrics",
       "get_standings",
       "get_team_metrics",
@@ -180,6 +181,29 @@ describe("MCP server", () => {
     const result = await callRaw("get_game_player_metrics", { gameId: 1 }, { data: [] });
     expect(result.isError).toBe(true);
     expect(result.text).toContain("no shift charts");
+  });
+
+  it("returns a team's lines for one game and for a season", async () => {
+    const game = await call("get_line_combinations", { team: "OTT", gameId: 1, strength: "all" });
+    expect(game).toMatchObject({ team: "OTT", gameId: 1, gamesMeasured: 1, teamToiMinutes: 3 });
+    // The fixture never has three Ottawa forwards on the ice, so there are no lines.
+    expect(game.forwardLines).toEqual([]);
+    expect(game.coveragePct).toEqual({ forwards: 0, defense: 0 });
+
+    const season = await call("get_line_combinations", { team: "OTT", season: "20262027", strength: "all" });
+    expect(season).toMatchObject({ season: "20262027", gamesMeasured: 1, gamesMissingShifts: [] });
+  });
+
+  it("asks for either a game or a season for lines", async () => {
+    const both = await callRaw("get_line_combinations", { team: "OTT", gameId: 1, season: "20262027" });
+    const neither = await callRaw("get_line_combinations", { team: "OTT" });
+    expect([both.isError, neither.isError]).toEqual([true, true]);
+    expect(both.text).toContain("either gameId or season");
+  });
+
+  it("rejects lines for a team that wasn't in the game", async () => {
+    const result = await callRaw("get_line_combinations", { team: "TOR", gameId: 1 });
+    expect(result).toMatchObject({ isError: true, text: "TOR didn't play in game 1." });
   });
 
   it("returns a player's season with box-score totals and on-ice metrics", async () => {

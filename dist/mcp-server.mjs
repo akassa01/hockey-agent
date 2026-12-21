@@ -37144,7 +37144,7 @@ function emptyGoalieTotals(playerId, name, team) {
   };
 }
 function goalieGameTotals(game, shots, shifts, filter) {
-  const teamAbbrev = /* @__PURE__ */ new Map([
+  const teamAbbrev2 = /* @__PURE__ */ new Map([
     [game.homeTeam.id, game.homeTeam.abbrev],
     [game.awayTeam.id, game.awayTeam.abbrev]
   ]);
@@ -37156,7 +37156,7 @@ function goalieGameTotals(game, shots, shifts, filter) {
     let line = totals.get(playerId);
     if (!line) {
       const spot = roster.get(playerId);
-      const team = spot && teamAbbrev.get(spot.teamId) || fallbackTeam;
+      const team = spot && teamAbbrev2.get(spot.teamId) || fallbackTeam;
       line = emptyGoalieTotals(
         playerId,
         spot ? `${spot.firstName.default} ${spot.lastName.default}` : null,
@@ -37253,6 +37253,95 @@ function goalieRow(t) {
 function round2(n, digits) {
   const f = 10 ** digits;
   return Math.round(n * f) / f;
+}
+
+// src/metrics/lineMetrics.ts
+function emptyTeamLines() {
+  return { teamToiSeconds: 0, coveredSeconds: { forwards: 0, defense: 0 }, lines: /* @__PURE__ */ new Map() };
+}
+var FORWARD_POSITIONS = /* @__PURE__ */ new Set(["C", "L", "R"]);
+function lineKey(unit, ids) {
+  return `${unit}:${ids.join("-")}`;
+}
+function teamGameLines(game, shots, shifts, team, filter) {
+  const teams = [game.awayTeam.abbrev, game.homeTeam.abbrev];
+  const opponent = teams.find((t) => t !== team);
+  const result = emptyTeamLines();
+  if (!opponent || !teams.includes(team)) return result;
+  const positions = new Map(game.rosterSpots.map((p) => [p.playerId, p.positionCode]));
+  const goalieIds = goalieIdsOf(game);
+  const lastPeriod = lastPlayedPeriod(game);
+  const played = shifts.filter((s) => s.period <= lastPeriod);
+  const state = iceState(played, goalieIds, teams);
+  const length = state.skaters.get(team).length;
+  const forwards = Array.from({ length }, () => []);
+  const defense = Array.from({ length }, () => []);
+  for (const shift of played) {
+    if (shift.team !== team || goalieIds.has(shift.playerId)) continue;
+    const position = positions.get(shift.playerId);
+    const slots = position === "D" ? defense : position && FORWARD_POSITIONS.has(position) ? forwards : null;
+    if (!slots) continue;
+    for (let s = shift.start + 1; s <= shift.end; s++) slots[s].push(shift.playerId);
+  }
+  const unitsAt = (s) => {
+    const units = [];
+    if (forwards[s].length === 3) units.push(["forwards", [...forwards[s]].sort((a, b) => a - b)]);
+    if (defense[s].length === 2) units.push(["defense", [...defense[s]].sort((a, b) => a - b)]);
+    return units;
+  };
+  const lineFor = (unit, ids) => {
+    const key = lineKey(unit, ids);
+    let line = result.lines.get(key);
+    if (!line) {
+      line = { unit, playerIds: ids, toiSeconds: 0, games: 1, onIce: emptyCounts() };
+      result.lines.set(key, line);
+    }
+    return line;
+  };
+  const own2 = state.skaters.get(team);
+  const opp = state.skaters.get(opponent);
+  const ownGoalie = state.goalies.get(team);
+  const oppGoalie = state.goalies.get(opponent);
+  for (let s = 1; s < length; s++) {
+    if (own2[s] === 0) continue;
+    const emptyNet = ownGoalie[s] === 0 || oppGoalie[s] === 0;
+    if (!matchesSkaters(filter, own2[s], opp[s], emptyNet)) continue;
+    result.teamToiSeconds++;
+    for (const [unit, ids] of unitsAt(s)) {
+      result.coveredSeconds[unit]++;
+      lineFor(unit, ids).toiSeconds++;
+    }
+  }
+  for (const shot of shots) {
+    if (shot.gameSeconds >= length || !matchesStrength(shot, team, filter)) continue;
+    for (const [unit, ids] of unitsAt(shot.gameSeconds)) {
+      countShot(lineFor(unit, ids).onIce, shot, team);
+    }
+  }
+  return result;
+}
+function addTeamLines(total, game) {
+  const lines = new Map(total.lines);
+  for (const [key, line] of game.lines) {
+    const prior = lines.get(key);
+    lines.set(
+      key,
+      prior ? {
+        ...prior,
+        toiSeconds: prior.toiSeconds + line.toiSeconds,
+        games: prior.games + line.games,
+        onIce: addCounts(prior.onIce, line.onIce)
+      } : line
+    );
+  }
+  return {
+    teamToiSeconds: total.teamToiSeconds + game.teamToiSeconds,
+    coveredSeconds: {
+      forwards: total.coveredSeconds.forwards + game.coveredSeconds.forwards,
+      defense: total.coveredSeconds.defense + game.coveredSeconds.defense
+    },
+    lines
+  };
 }
 
 // src/metrics/logistic.ts
@@ -37497,7 +37586,7 @@ function extractShots(game) {
   const names = new Map(
     game.rosterSpots.map((p) => [p.playerId, `${p.firstName.default} ${p.lastName.default}`])
   );
-  const teamAbbrev = /* @__PURE__ */ new Map([
+  const teamAbbrev2 = /* @__PURE__ */ new Map([
     [game.homeTeam.id, game.homeTeam.abbrev],
     [game.awayTeam.id, game.awayTeam.abbrev]
   ]);
@@ -37525,7 +37614,7 @@ function extractShots(game) {
         period: play.periodDescriptor.number,
         timeInPeriod: play.timeInPeriod,
         gameSeconds: seconds,
-        team: teamId !== void 0 && teamAbbrev.get(teamId) || "UNK",
+        team: teamId !== void 0 && teamAbbrev2.get(teamId) || "UNK",
         result,
         shotType: d.shotType ?? null,
         shooterId,
@@ -37614,6 +37703,28 @@ async function gamePlayerTotals(client, gameId, filter) {
     goalies: goalieGameTotals(game, shots, shifts, filter)
   };
 }
+var MAX_LINES = { forwards: 12, defense: 9 };
+var teamAbbrev = external_exports.string().regex(/^[A-Z]{3}$/, "Use a 3-letter team abbreviation, such as TOR.").describe("Team abbreviation, such as TOR.");
+function lineRow(line, players) {
+  const toi = line.toiSeconds;
+  return {
+    players: line.playerIds.map((id) => ({ playerId: id, ...players.get(id) ?? { name: null, position: null } })),
+    toiMinutes: round3(toi / 60, 1),
+    games: line.games,
+    onIce: { ...roundCounts(line.onIce), ...shares(line.onIce) },
+    per60: {
+      cf: per60(line.onIce.cf, toi),
+      ca: per60(line.onIce.ca, toi),
+      xgf: per60(line.onIce.xgf, toi),
+      xga: per60(line.onIce.xga, toi),
+      gf: per60(line.onIce.gf, toi),
+      ga: per60(line.onIce.ga, toi)
+    }
+  };
+}
+function topLines(totals, unit, minToiMinutes, players) {
+  return [...totals.lines.values()].filter((l) => l.unit === unit && l.toiSeconds >= minToiMinutes * 60).sort((a, b) => b.toiSeconds - a.toiSeconds).slice(0, MAX_LINES[unit]).map((l) => lineRow(l, players));
+}
 var DANGER_NOTE = `Save percentage is split by danger, using each shot's xG: low below ${DANGER_THRESHOLDS.medium}, medium from ${DANGER_THRESHOLDS.medium} to below ${DANGER_THRESHOLDS.high}, and high from ${DANGER_THRESHOLDS.high} up.`;
 function nhlTools(client) {
   return [
@@ -37673,7 +37784,7 @@ function nhlTools(client) {
       name: "get_team_metrics",
       description: "Get one team's shot metrics summed over its finished regular-season games in a season, at a game state: shot attempts (Corsi), unblocked attempts (Fenwick), shots on goal, goals, expected goals for and against, and shares. Also lists the team's top 10 shooters by individual expected goals. The first call for a season fetches each game, which can take 30 seconds.",
       inputSchema: {
-        team: external_exports.string().regex(/^[A-Z]{3}$/, "Use a 3-letter team abbreviation, such as TOR.").describe("Team abbreviation, such as TOR."),
+        team: teamAbbrev,
         season,
         strength
       },
@@ -37840,6 +37951,67 @@ function nhlTools(client) {
           gamesMeasured: measured,
           gamesMissingShifts: missingShifts,
           ...total ? goalieRow(total) : { shotsAgainst: null }
+        };
+      }
+    }),
+    defineTool({
+      name: "get_line_combinations",
+      description: "Get a team's forward lines (three forwards) and defense pairs (two defensemen) for one game or one regular season, at a game state. For each unit: time on ice together, games together, on-ice shot attempts, unblocked attempts, shots, goals, and expected goals for and against with shares (cfPct, xgfPct), and rates per 60 minutes. Returns up to 12 lines and 9 pairs, most time together first. A second counts for a line only when exactly three forwards are on the ice, and for a pair only when exactly two defensemen are; coveragePct says how much of the team's time at the game state that covers. Pass gameId or season, not both. A season fetches two files for each game, which can take a minute the first time.",
+      inputSchema: {
+        team: teamAbbrev,
+        gameId: external_exports.number().int().optional().describe("Game ID from get_games, for one game."),
+        season: season.optional(),
+        strength,
+        minToiMinutes: external_exports.number().min(0).default(0).describe("Leave out units with less time together than this, in minutes.")
+      },
+      handler: async ({ team, gameId, season: season2, strength: strength2, minToiMinutes }) => {
+        if (gameId === void 0 === (season2 === void 0)) {
+          throw new Error("Pass either gameId or season, not both.");
+        }
+        let gameIds;
+        if (gameId !== void 0) {
+          gameIds = [gameId];
+        } else {
+          const schedule = await client.clubSchedule(team, season2);
+          gameIds = schedule.games.filter((g) => g.gameType === 2 && FINAL_STATES.has(g.gameState)).map((g) => g.id);
+        }
+        let totals = emptyTeamLines();
+        const players = /* @__PURE__ */ new Map();
+        const missingShifts = [];
+        let measured = 0;
+        for (const id of gameIds) {
+          const game = await client.playByPlay(id);
+          const teams = [game.awayTeam.abbrev, game.homeTeam.abbrev];
+          if (!teams.includes(team)) throw new Error(`${team} didn't play in game ${id}.`);
+          const shifts = parseShifts(await client.shiftCharts(id, FINAL_STATES.has(game.gameState)));
+          if (shifts.length === 0) {
+            missingShifts.push(id);
+            continue;
+          }
+          measured++;
+          for (const p of game.rosterSpots) {
+            players.set(p.playerId, { name: `${p.firstName.default} ${p.lastName.default}`, position: p.positionCode });
+          }
+          const shots = scoreShots(extractShots(game));
+          totals = addTeamLines(totals, teamGameLines(game, shots, shifts, team, strength2));
+        }
+        if (gameId !== void 0 && measured === 0) {
+          throw new Error(`The NHL has no shift charts for game ${gameId} yet, so lines are unavailable.`);
+        }
+        const pct = (seconds) => totals.teamToiSeconds === 0 ? null : round3(100 * seconds / totals.teamToiSeconds, 1);
+        return {
+          team,
+          ...gameId !== void 0 ? { gameId } : { season: season2 },
+          strength: strength2,
+          gamesMeasured: measured,
+          gamesMissingShifts: missingShifts,
+          teamToiMinutes: round3(totals.teamToiSeconds / 60, 1),
+          coveragePct: {
+            forwards: pct(totals.coveredSeconds.forwards),
+            defense: pct(totals.coveredSeconds.defense)
+          },
+          forwardLines: topLines(totals, "forwards", minToiMinutes, players),
+          defensePairs: topLines(totals, "defense", minToiMinutes, players)
         };
       }
     }),

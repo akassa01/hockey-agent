@@ -23,6 +23,14 @@ import {
   goalieRow,
   savePct,
 } from "../metrics/goalieMetrics.ts";
+import {
+  addTeamLines,
+  emptyTeamLines,
+  type LineTotals,
+  type TeamLines,
+  teamGameLines,
+  type Unit,
+} from "../metrics/lineMetrics.ts";
 import { scoreShots } from "../metrics/xg.ts";
 import type { NhlClient } from "../nhl/client.ts";
 import { parseShifts } from "../nhl/shifts.ts";
@@ -130,6 +138,46 @@ async function gamePlayerTotals(
   };
 }
 
+const MAX_LINES: Record<Unit, number> = { forwards: 12, defense: 9 };
+
+const teamAbbrev = z
+  .string()
+  .regex(/^[A-Z]{3}$/, "Use a 3-letter team abbreviation, such as TOR.")
+  .describe("Team abbreviation, such as TOR.");
+
+/** One line or pair, shaped for the model: names, time together, shares, and rates per 60. */
+function lineRow(line: LineTotals, players: Map<number, { name: string; position: string }>) {
+  const toi = line.toiSeconds;
+  return {
+    players: line.playerIds.map((id) => ({ playerId: id, ...(players.get(id) ?? { name: null, position: null }) })),
+    toiMinutes: round(toi / 60, 1),
+    games: line.games,
+    onIce: { ...roundCounts(line.onIce), ...shares(line.onIce) },
+    per60: {
+      cf: per60(line.onIce.cf, toi),
+      ca: per60(line.onIce.ca, toi),
+      xgf: per60(line.onIce.xgf, toi),
+      xga: per60(line.onIce.xga, toi),
+      gf: per60(line.onIce.gf, toi),
+      ga: per60(line.onIce.ga, toi),
+    },
+  };
+}
+
+/** The busiest units of one kind, by time together. */
+function topLines(
+  totals: TeamLines,
+  unit: Unit,
+  minToiMinutes: number,
+  players: Map<number, { name: string; position: string }>,
+) {
+  return [...totals.lines.values()]
+    .filter((l) => l.unit === unit && l.toiSeconds >= minToiMinutes * 60)
+    .sort((a, b) => b.toiSeconds - a.toiSeconds)
+    .slice(0, MAX_LINES[unit])
+    .map((l) => lineRow(l, players));
+}
+
 const DANGER_NOTE = `Save percentage is split by danger, using each shot's xG: low below ${DANGER_THRESHOLDS.medium}, medium from ${DANGER_THRESHOLDS.medium} to below ${DANGER_THRESHOLDS.high}, and high from ${DANGER_THRESHOLDS.high} up.`;
 
 export function nhlTools(client: NhlClient): AnyToolSpec[] {
@@ -194,10 +242,7 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
       description:
         "Get one team's shot metrics summed over its finished regular-season games in a season, at a game state: shot attempts (Corsi), unblocked attempts (Fenwick), shots on goal, goals, expected goals for and against, and shares. Also lists the team's top 10 shooters by individual expected goals. The first call for a season fetches each game, which can take 30 seconds.",
       inputSchema: {
-        team: z
-          .string()
-          .regex(/^[A-Z]{3}$/, "Use a 3-letter team abbreviation, such as TOR.")
-          .describe("Team abbreviation, such as TOR."),
+        team: teamAbbrev,
         season,
         strength,
       },
@@ -374,6 +419,77 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
           gamesMeasured: measured,
           gamesMissingShifts: missingShifts,
           ...(total ? goalieRow(total) : { shotsAgainst: null }),
+        };
+      },
+    }),
+    defineTool({
+      name: "get_line_combinations",
+      description:
+        "Get a team's forward lines (three forwards) and defense pairs (two defensemen) for one game or one regular season, at a game state. For each unit: time on ice together, games together, on-ice shot attempts, unblocked attempts, shots, goals, and expected goals for and against with shares (cfPct, xgfPct), and rates per 60 minutes. Returns up to 12 lines and 9 pairs, most time together first. A second counts for a line only when exactly three forwards are on the ice, and for a pair only when exactly two defensemen are; coveragePct says how much of the team's time at the game state that covers. Pass gameId or season, not both. A season fetches two files for each game, which can take a minute the first time.",
+      inputSchema: {
+        team: teamAbbrev,
+        gameId: z.number().int().optional().describe("Game ID from get_games, for one game."),
+        season: season.optional(),
+        strength,
+        minToiMinutes: z
+          .number()
+          .min(0)
+          .default(0)
+          .describe("Leave out units with less time together than this, in minutes."),
+      },
+      handler: async ({ team, gameId, season, strength, minToiMinutes }) => {
+        if ((gameId === undefined) === (season === undefined)) {
+          throw new Error("Pass either gameId or season, not both.");
+        }
+        let gameIds: number[];
+        if (gameId !== undefined) {
+          gameIds = [gameId];
+        } else {
+          const schedule = await client.clubSchedule(team, season!);
+          gameIds = schedule.games
+            .filter((g) => g.gameType === 2 && FINAL_STATES.has(g.gameState))
+            .map((g) => g.id);
+        }
+
+        let totals = emptyTeamLines();
+        const players = new Map<number, { name: string; position: string }>();
+        const missingShifts: number[] = [];
+        let measured = 0;
+        for (const id of gameIds) {
+          const game = await client.playByPlay(id);
+          const teams = [game.awayTeam.abbrev, game.homeTeam.abbrev];
+          if (!teams.includes(team)) throw new Error(`${team} didn't play in game ${id}.`);
+          const shifts = parseShifts(await client.shiftCharts(id, FINAL_STATES.has(game.gameState)));
+          if (shifts.length === 0) {
+            missingShifts.push(id);
+            continue;
+          }
+          measured++;
+          for (const p of game.rosterSpots) {
+            players.set(p.playerId, { name: `${p.firstName.default} ${p.lastName.default}`, position: p.positionCode });
+          }
+          const shots = scoreShots(extractShots(game));
+          totals = addTeamLines(totals, teamGameLines(game, shots, shifts, team, strength));
+        }
+        if (gameId !== undefined && measured === 0) {
+          throw new Error(`The NHL has no shift charts for game ${gameId} yet, so lines are unavailable.`);
+        }
+
+        const pct = (seconds: number) =>
+          totals.teamToiSeconds === 0 ? null : round((100 * seconds) / totals.teamToiSeconds, 1);
+        return {
+          team,
+          ...(gameId !== undefined ? { gameId } : { season }),
+          strength,
+          gamesMeasured: measured,
+          gamesMissingShifts: missingShifts,
+          teamToiMinutes: round(totals.teamToiSeconds / 60, 1),
+          coveragePct: {
+            forwards: pct(totals.coveredSeconds.forwards),
+            defense: pct(totals.coveredSeconds.defense),
+          },
+          forwardLines: topLines(totals, "forwards", minToiMinutes, players),
+          defensePairs: topLines(totals, "defense", minToiMinutes, players),
         };
       },
     }),
