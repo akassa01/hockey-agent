@@ -133,6 +133,25 @@ export interface PlayerGameLog {
   gameLog: PlayerGameLogRow[];
 }
 
+/** A goalie's game-log row. The endpoint is the same as for skaters; the fields differ. */
+export interface GoalieGameLogRow {
+  gameId: number;
+  teamAbbrev: string;
+  gameDate: string;
+  gamesStarted: number;
+  /** "W", "L", or "O" (overtime or shootout loss). Missing when the goalie got no decision. */
+  decision?: string;
+  shotsAgainst: number;
+  goalsAgainst: number;
+  shutouts: number;
+  /** Time on ice, "mm:ss". */
+  toi: string;
+}
+
+export interface GoalieGameLog {
+  gameLog: GoalieGameLogRow[];
+}
+
 // Player search comes from a third host, search.d3.nhle.com.
 
 export interface PlayerSearchResult {

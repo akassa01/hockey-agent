@@ -38,7 +38,7 @@ export function emptyIndividual(): Individual {
 }
 
 /** Skaters and goalies on the ice for each team, second by second. */
-interface IceState {
+export interface IceState {
   skaters: Map<string, Int8Array>;
   goalies: Map<string, Int8Array>;
 }
@@ -47,7 +47,7 @@ interface IceState {
  * Counts who is on the ice for each second of a game. Second `s` covers the time from
  * `s - 1` to `s`, matching `onIceAt`.
  */
-function iceState(shifts: Shift[], goalieIds: ReadonlySet<number>, teams: string[]): IceState {
+export function iceState(shifts: Shift[], goalieIds: ReadonlySet<number>, teams: string[]): IceState {
   const length = Math.max(0, ...shifts.map((s) => s.end)) + 1;
   const state: IceState = { skaters: new Map(), goalies: new Map() };
   for (const team of teams) {
@@ -60,6 +60,39 @@ function iceState(shifts: Shift[], goalieIds: ReadonlySet<number>, teams: string
     for (let s = shift.start + 1; s <= shift.end; s++) counts[s]!++;
   }
   return state;
+}
+
+/** Seconds of a shift spent at a game state, from the shift's team's side. */
+export function secondsAtState(
+  state: IceState,
+  shift: Shift,
+  opponent: string,
+  filter: StrengthFilter,
+): number {
+  const own = state.skaters.get(shift.team);
+  const opp = state.skaters.get(opponent);
+  const ownGoalie = state.goalies.get(shift.team);
+  const oppGoalie = state.goalies.get(opponent);
+  if (!own || !opp || !ownGoalie || !oppGoalie) return 0;
+  let seconds = 0;
+  for (let s = shift.start + 1; s <= shift.end; s++) {
+    const emptyNet = ownGoalie[s] === 0 || oppGoalie[s] === 0;
+    if (matchesSkaters(filter, own[s]!, opp[s]!, emptyNet)) seconds++;
+  }
+  return seconds;
+}
+
+/** The last period with plays, leaving out the shootout. Shootout shifts, if any, sit past it. */
+export function lastPlayedPeriod(game: PlayByPlay): number {
+  return Math.max(
+    0,
+    ...game.plays.filter((p) => p.periodDescriptor.periodType !== "SO").map((p) => p.periodDescriptor.number),
+  );
+}
+
+/** Player IDs listed as goalies on the game roster. */
+export function goalieIdsOf(game: PlayByPlay): Set<number> {
+  return new Set(game.rosterSpots.filter((p) => p.positionCode === "G").map((p) => p.playerId));
 }
 
 /**
@@ -77,14 +110,8 @@ export function playerGameTotals(
 ): PlayerTotals[] {
   const teams = [game.awayTeam.abbrev, game.homeTeam.abbrev];
   const roster = new Map(game.rosterSpots.map((p) => [p.playerId, p]));
-  const goalieIds = new Set(
-    game.rosterSpots.filter((p) => p.positionCode === "G").map((p) => p.playerId),
-  );
-  // Shootout shifts, if any, sit past the last period that has shots or plays.
-  const lastPeriod = Math.max(
-    0,
-    ...game.plays.filter((p) => p.periodDescriptor.periodType !== "SO").map((p) => p.periodDescriptor.number),
-  );
+  const goalieIds = goalieIdsOf(game);
+  const lastPeriod = lastPlayedPeriod(game);
   const skaterShifts = shifts.filter((s) => s.period <= lastPeriod);
   const state = iceState(skaterShifts, goalieIds, teams);
 
@@ -111,15 +138,7 @@ export function playerGameTotals(
     if (goalieIds.has(shift.playerId)) continue;
     const opponent = teams.find((t) => t !== shift.team);
     if (!opponent) continue;
-    const line = lineFor(shift.playerId, shift.team);
-    const own = state.skaters.get(shift.team)!;
-    const opp = state.skaters.get(opponent)!;
-    const ownGoalie = state.goalies.get(shift.team)!;
-    const oppGoalie = state.goalies.get(opponent)!;
-    for (let s = shift.start + 1; s <= shift.end; s++) {
-      const emptyNet = ownGoalie[s] === 0 || oppGoalie[s] === 0;
-      if (matchesSkaters(filter, own[s]!, opp[s]!, emptyNet)) line.toiSeconds++;
-    }
+    lineFor(shift.playerId, shift.team).toiSeconds += secondsAtState(state, shift, opponent, filter);
   }
 
   for (const shot of shots) {

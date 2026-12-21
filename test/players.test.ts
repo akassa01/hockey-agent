@@ -16,6 +16,14 @@ describe("parseShifts", () => {
     expect(shifts[3]).toEqual({ playerId: 200, team: "OTT", period: 2, start: 1740, end: 1800 });
   });
 
+  it("merges a player's overlapping shifts", () => {
+    const row = shiftChart.data[6]!;
+    const merged = parseShifts({
+      data: [row, { ...row, startTime: "00:00", endTime: "11:43" }, { ...row, startTime: "19:31", endTime: "19:51" }],
+    });
+    expect(merged).toEqual([{ playerId: 300, team: "OTT", period: 1, start: 0, end: 1200 }]);
+  });
+
   it("counts a player coming off at an event as on the ice, and one coming on as off", () => {
     expect(onIceAt(shifts[0]!, 75)).toBe(true);
     expect(onIceAt(shifts[1]!, 75)).toBe(false);

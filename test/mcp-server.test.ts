@@ -47,6 +47,7 @@ describe("MCP server", () => {
       "get_game_player_metrics",
       "get_game_shots",
       "get_games",
+      "get_goalie_metrics",
       "get_player_metrics",
       "get_standings",
       "get_team_metrics",
@@ -61,6 +62,7 @@ describe("MCP server", () => {
       if (url.includes("/gamecenter/1/play-by-play")) return new Response(JSON.stringify(game));
       if (url.includes("/shiftcharts?cayenneExp=gameId=1")) return new Response(JSON.stringify(shifts));
       if (url.includes("/player/200/game-log/20262027/2")) return new Response(JSON.stringify(gameLog));
+      if (url.includes("/player/301/game-log/20262027/2")) return new Response(JSON.stringify(goalieLog));
       if (url.includes("/search/player?") && url.includes("q=Scorer")) {
         return new Response(JSON.stringify(search));
       }
@@ -78,6 +80,12 @@ describe("MCP server", () => {
   const gameLog = {
     gameLog: [
       { gameId: 1, teamAbbrev: "OTT", gameDate: "2026-12-18", goals: 1, assists: 0, points: 1, plusMinus: 0, powerPlayGoals: 1, shots: 1, pim: 2, toi: "03:00" },
+    ],
+  };
+
+  const goalieLog = {
+    gameLog: [
+      { gameId: 1, teamAbbrev: "CHI", gameDate: "2026-12-18", gamesStarted: 1, decision: "L", shotsAgainst: 1, goalsAgainst: 1, shutouts: 0, toi: "40:00" },
     ],
   };
 
@@ -135,6 +143,37 @@ describe("MCP server", () => {
       individual: { goals: 1 },
       per60: { cf: 20, ca: 20 },
     });
+  });
+
+  it("returns each goalie's metrics in the same game", async () => {
+    const result = await call("get_game_player_metrics", { gameId: 1, strength: "all" });
+    expect(result.goalies.map((g: { playerId: number }) => g.playerId)).toEqual([301, 300]);
+    expect(result.goalies[0]).toMatchObject({
+      name: "Away Goalie",
+      team: "CHI",
+      toiMinutes: 40,
+      shotsAgainst: 1,
+      goalsAgainst: 1,
+      svPct: 0,
+    });
+    expect(result.goalies[0].gsax).toBeLessThan(0);
+    expect(result.goalies[1]).toMatchObject({ team: "OTT", shotsAgainst: 1, goalsAgainst: 0, svPct: 1 });
+  });
+
+  it("returns a goalie's season with box-score totals and GSAx", async () => {
+    const result = await call("get_goalie_metrics", { playerId: 301, season: "20262027", strength: "all" });
+    expect(result).toMatchObject({
+      playerId: 301,
+      name: "Away Goalie",
+      boxScore: { games: 1, gamesStarted: 1, losses: 1, shotsAgainst: 1, goalsAgainst: 1, svPct: 0, toiMinutes: 40 },
+      gamesMeasured: 1,
+      gamesMissingShifts: [],
+      toiMinutes: 40,
+      shotsAgainst: 1,
+      goalsAgainst: 1,
+    });
+    expect(result.gsax).toBeCloseTo(result.xga - 1, 2);
+    expect(result.danger).toHaveProperty("high");
   });
 
   it("reports a game without shift charts as an error", async () => {

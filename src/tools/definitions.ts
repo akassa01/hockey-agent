@@ -15,6 +15,14 @@ import {
   per60,
   playerGameTotals,
 } from "../metrics/playerMetrics.ts";
+import {
+  addGoalieTotals,
+  DANGER_THRESHOLDS,
+  type GoalieTotals,
+  goalieGameTotals,
+  goalieRow,
+  savePct,
+} from "../metrics/goalieMetrics.ts";
 import { scoreShots } from "../metrics/xg.ts";
 import type { NhlClient } from "../nhl/client.ts";
 import { parseShifts } from "../nhl/shifts.ts";
@@ -100,7 +108,10 @@ function playerRow(t: PlayerTotals) {
   };
 }
 
-/** Per-skater totals for one finished or live game, or null when the NHL has no shifts for it. */
+/**
+ * Per-skater and per-goalie totals for one finished or live game. Both are null when the NHL
+ * has no shifts for it.
+ */
 async function gamePlayerTotals(
   client: NhlClient,
   gameId: number,
@@ -109,10 +120,17 @@ async function gamePlayerTotals(
   const game = await client.playByPlay(gameId);
   const final = FINAL_STATES.has(game.gameState);
   const shifts = parseShifts(await client.shiftCharts(gameId, final));
-  if (shifts.length === 0) return { game, final, players: null };
+  if (shifts.length === 0) return { game, final, players: null, goalies: null };
   const shots = scoreShots(extractShots(game));
-  return { game, final, players: playerGameTotals(game, shots, shifts, filter) };
+  return {
+    game,
+    final,
+    players: playerGameTotals(game, shots, shifts, filter),
+    goalies: goalieGameTotals(game, shots, shifts, filter),
+  };
 }
+
+const DANGER_NOTE = `Save percentage is split by danger, using each shot's xG: low below ${DANGER_THRESHOLDS.medium}, medium from ${DANGER_THRESHOLDS.medium} to below ${DANGER_THRESHOLDS.high}, and high from ${DANGER_THRESHOLDS.high} up.`;
 
 export function nhlTools(client: NhlClient): AnyToolSpec[] {
   return [
@@ -228,14 +246,14 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
     defineTool({
       name: "get_game_player_metrics",
       description:
-        "Get every skater's metrics in one game at a game state: time on ice (toiMinutes), on-ice shot attempts, unblocked attempts, shots, goals, and expected goals for and against with shares (cfPct, xgfPct), the skater's own shots (icf, iff, isf, goals, ixg), and rates per 60 minutes. On-ice means the player was on the ice when the shot happened, from the NHL's shift charts. Goalies are left out.",
+        `Get every player's metrics in one game at a game state. For skaters (players): time on ice (toiMinutes), on-ice shot attempts, unblocked attempts, shots, goals, and expected goals for and against with shares (cfPct, xgfPct), the skater's own shots (icf, iff, isf, goals, ixg), and rates per 60 minutes. On-ice means the player was on the ice when the shot happened, from the NHL's shift charts. For goalies: time in net, shots on goal against, goals against, save percentage (svPct), unblocked attempts against, expected goals against (xga), goals saved above expected (gsax = xga - goalsAgainst), and gsaxPer60. Empty-net shots count for no goalie. ${DANGER_NOTE}`,
       inputSchema: {
         gameId: z.number().int().describe("Game ID from get_games."),
         strength,
       },
       handler: async ({ gameId, strength }) => {
-        const { game, players } = await gamePlayerTotals(client, gameId, strength);
-        if (!players) {
+        const { game, players, goalies } = await gamePlayerTotals(client, gameId, strength);
+        if (!players || !goalies) {
           throw new Error(`The NHL has no shift charts for game ${gameId} yet, so on-ice metrics are unavailable.`);
         }
         const order = [game.awayTeam.abbrev, game.homeTeam.abbrev];
@@ -247,6 +265,9 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
           players: players
             .sort((a, b) => order.indexOf(a.team) - order.indexOf(b.team) || b.toiSeconds - a.toiSeconds)
             .map(playerRow),
+          goalies: goalies
+            .sort((a, b) => order.indexOf(a.team) - order.indexOf(b.team) || b.toiSeconds - a.toiSeconds)
+            .map(goalieRow),
         };
       },
     }),
@@ -299,6 +320,60 @@ export function nhlTools(client: NhlClient): AnyToolSpec[] {
           gamesMeasured: measured,
           gamesMissingShifts: missingShifts,
           ...(total ? playerRow(total) : { onIce: null }),
+        };
+      },
+    }),
+    defineTool({
+      name: "get_goalie_metrics",
+      description:
+        `Get one goalie's regular season. Returns official box-score totals for all situations (games, starts, wins, losses, overtime losses, shots against, goals against, save percentage, shutouts, time on ice) and, at the requested game state, time in net, shots on goal against, goals against, save percentage (svPct), unblocked attempts against, expected goals against (xga), goals saved above expected (gsax = xga - goalsAgainst; positive is better than expected), and gsaxPer60. Empty-net shots count for no goalie. ${DANGER_NOTE} Games without NHL shift charts are left out of the measured metrics and counted in gamesMissingShifts. The first call for a season fetches two files for each game, which can take a minute.`,
+      inputSchema: {
+        playerId: z.number().int().describe("Goalie's player ID from find_player."),
+        season,
+        strength,
+      },
+      handler: async ({ playerId, season, strength }) => {
+        const { gameLog } = await client.goalieGameLog(playerId, season);
+        const games = [...gameLog].sort((a, b) => a.gameDate.localeCompare(b.gameDate));
+        let total: GoalieTotals | undefined;
+        let measured = 0;
+        const missingShifts: number[] = [];
+        for (const g of games) {
+          const { final, goalies } = await gamePlayerTotals(client, g.gameId, strength);
+          if (!final) continue;
+          if (!goalies) {
+            missingShifts.push(g.gameId);
+            continue;
+          }
+          measured++;
+          const line = goalies.find((p) => p.playerId === playerId);
+          if (!line) continue;
+          total = total ? addGoalieTotals(total, line) : line;
+        }
+        const sum = (key: "gamesStarted" | "shotsAgainst" | "goalsAgainst" | "shutouts") =>
+          games.reduce((n, g) => n + g[key], 0);
+        const decisions = (d: string) => games.filter((g) => g.decision === d).length;
+        return {
+          playerId,
+          season,
+          strength,
+          firstGame: games[0]?.gameDate ?? null,
+          lastGame: games.at(-1)?.gameDate ?? null,
+          boxScore: {
+            games: games.length,
+            gamesStarted: sum("gamesStarted"),
+            wins: decisions("W"),
+            losses: decisions("L"),
+            otLosses: decisions("O"),
+            shotsAgainst: sum("shotsAgainst"),
+            goalsAgainst: sum("goalsAgainst"),
+            svPct: savePct(sum("shotsAgainst"), sum("goalsAgainst")),
+            shutouts: sum("shutouts"),
+            toiMinutes: round(games.reduce((n, g) => n + clockSeconds(g.toi), 0) / 60, 1),
+          },
+          gamesMeasured: measured,
+          gamesMissingShifts: missingShifts,
+          ...(total ? goalieRow(total) : { shotsAgainst: null }),
         };
       },
     }),
