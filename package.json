@@ -1,6 +1,6 @@
 {
   "name": "hockey-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An open source hockey analytics agent that shows its work.",
   "license": "MIT",
   "type": "module",
