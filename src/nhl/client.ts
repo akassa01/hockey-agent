@@ -3,11 +3,16 @@ import {
   type ClubSchedule,
   FINAL_STATES,
   type PlayByPlay,
+  type PlayerGameLog,
+  type PlayerSearchResult,
   type Scoreboard,
+  type ShiftChart,
   type Standings,
 } from "./types.ts";
 
 const BASE_URL = "https://api-web.nhle.com/v1";
+const STATS_URL = "https://api.nhle.com/stats/rest/en";
+const SEARCH_URL = "https://search.d3.nhle.com/api/v1";
 const MINUTE = 60_000;
 
 /** How long a cached response stays fresh. `null` keeps it forever. */
@@ -60,7 +65,7 @@ export class NhlClient {
 
   /** A team's games in one season, such as "20252026". Includes preseason and playoffs. */
   clubSchedule(team: string, season: string): Promise<ClubSchedule> {
-    return this.getJson<ClubSchedule>(`/club-schedule-season/${team}/${season}`, (body) =>
+    return this.getJson<ClubSchedule>(`${BASE_URL}/club-schedule-season/${team}/${season}`, (body) =>
       body.games.length > 0 && body.games.every((g) => FINAL_STATES.has(g.gameState))
         ? null
         : 60 * MINUTE,
@@ -69,7 +74,7 @@ export class NhlClient {
 
   /** Games on one date. A date with every game final never changes again. */
   scoreboard(date: string): Promise<Scoreboard> {
-    return this.getJson<Scoreboard>(`/score/${date}`, (body) =>
+    return this.getJson<Scoreboard>(`${BASE_URL}/score/${date}`, (body) =>
       body.games.length > 0 && body.games.every((g) => FINAL_STATES.has(g.gameState))
         ? null
         : 5 * MINUTE,
@@ -78,18 +83,45 @@ export class NhlClient {
 
   /** Every event in one game, with rink coordinates for shots. */
   playByPlay(gameId: number): Promise<PlayByPlay> {
-    return this.getJson<PlayByPlay>(`/gamecenter/${gameId}/play-by-play`, (body) =>
+    return this.getJson<PlayByPlay>(`${BASE_URL}/gamecenter/${gameId}/play-by-play`, (body) =>
       FINAL_STATES.has(body.gameState) ? null : MINUTE / 2,
     );
   }
 
   /** League standings as of a date, or today when `date` is omitted. */
   standings(date?: string): Promise<Standings> {
-    return this.getJson<Standings>(`/standings/${date ?? "now"}`, () => 60 * MINUTE);
+    return this.getJson<Standings>(`${BASE_URL}/standings/${date ?? "now"}`, () => 60 * MINUTE);
   }
 
-  private async getJson<T>(path: string, ttlFor: TtlPolicy<T>): Promise<T> {
-    const url = `${BASE_URL}${path}`;
+  /**
+   * Every shift each player took in one game. Pass `final` when the game is over: a final
+   * game's shifts are kept forever once they arrive. The NHL sometimes posts them late.
+   */
+  shiftCharts(gameId: number, final: boolean): Promise<ShiftChart> {
+    const url = `${STATS_URL}/shiftcharts?cayenneExp=gameId=${gameId}`;
+    return this.getJson<ShiftChart>(url, (body) =>
+      final && body.data.length > 0 ? null : MINUTE,
+    );
+  }
+
+  /** One player's games in one regular season, such as "20252026", with box-score stats. */
+  playerGameLog(playerId: number, season: string): Promise<PlayerGameLog> {
+    return this.getJson<PlayerGameLog>(
+      `${BASE_URL}/player/${playerId}/game-log/${season}/2`,
+      () => 60 * MINUTE,
+    );
+  }
+
+  /** Players whose name matches `query`, active or retired. */
+  searchPlayers(query: string, limit: number): Promise<PlayerSearchResult[]> {
+    const params = new URLSearchParams({ culture: "en-us", limit: String(limit), q: query });
+    return this.getJson<PlayerSearchResult[]>(
+      `${SEARCH_URL}/search/player?${params}`,
+      () => 24 * 60 * MINUTE,
+    );
+  }
+
+  private async getJson<T>(url: string, ttlFor: TtlPolicy<T>): Promise<T> {
     const cached = this.cache.get(url);
     if (cached) {
       const body = JSON.parse(cached.body) as T;
@@ -97,13 +129,13 @@ export class NhlClient {
       if (ttl === null || this.now() - cached.fetchedAt < ttl) return body;
     }
 
-    const text = await this.fetchWithRetry(url, path);
+    const text = await this.fetchWithRetry(url);
     this.cache.set(url, text, this.now());
     return JSON.parse(text) as T;
   }
 
   /** Fetches one URL, retrying rate limits, server errors, and network errors with backoff. */
-  private async fetchWithRetry(url: string, path: string): Promise<string> {
+  private async fetchWithRetry(url: string): Promise<string> {
     for (let attempt = 0; ; attempt++) {
       await this.waitForSlot();
       let response: Response;
@@ -116,7 +148,7 @@ export class NhlClient {
       }
       if (response.ok) return response.text();
       if (!isRetryableStatus(response.status) || attempt >= this.maxRetries) {
-        throw new Error(`NHL API returned ${response.status} for ${path}`);
+        throw new Error(`NHL API returned ${response.status} for ${url}`);
       }
       await this.sleep(retryDelayMs(attempt, response));
     }
