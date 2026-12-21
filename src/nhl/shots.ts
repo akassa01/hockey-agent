@@ -9,10 +9,19 @@ const SHOT_TYPES: ReadonlySet<string> = new Set<ShotResult>([
   "blocked-shot",
 ]);
 
+/** The net sits at x = 89 after coordinates are normalized. */
+export const NET_X = 89;
+/** The offensive blue line sits at x = 25 after coordinates are normalized. */
+const BLUE_LINE_X = 25;
+const REBOUND_WINDOW_S = 3;
+const RUSH_WINDOW_S = 4;
+
 export interface Shot {
   eventId: number;
   period: number;
   timeInPeriod: string;
+  /** Seconds since the start of the game. */
+  gameSeconds: number;
   team: string;
   result: ShotResult;
   shotType: string | null;
@@ -25,6 +34,14 @@ export interface Shot {
   /** Coordinates with the shooting team always attacking toward +x (net at x = 89). */
   x: number | null;
   y: number | null;
+  /** Feet from the net. Blocked shots mark where the block happened. */
+  distance: number | null;
+  /** Degrees off the center line. Over 90 means behind the net. */
+  angle: number | null;
+  /** The same team took a shot attempt in the previous 3 seconds. */
+  rebound: boolean;
+  /** The previous event, within 4 seconds, happened outside the offensive zone. */
+  rush: boolean;
 }
 
 export interface Strength {
@@ -59,7 +76,21 @@ export function normalizeCoords(
   return attacksRight ? { x, y } : { x: -x, y: -y };
 }
 
-/** Pulls every shot attempt out of a game as compact, analysis-ready rows. */
+/** Distance in feet and angle in degrees from the net, for normalized coordinates. */
+export function shotGeometry(x: number, y: number): { distance: number; angle: number } {
+  const dx = NET_X - x;
+  return {
+    distance: Math.hypot(dx, y),
+    angle: (Math.atan2(Math.abs(y), dx) * 180) / Math.PI,
+  };
+}
+
+function gameSeconds(play: Play): number {
+  const [min = 0, sec = 0] = play.timeInPeriod.split(":").map(Number);
+  return (play.periodDescriptor.number - 1) * 1200 + min * 60 + sec;
+}
+
+/** Pulls every shot attempt out of a game as compact, analysis-ready rows. Skips shootouts. */
 export function extractShots(game: PlayByPlay): Shot[] {
   const names = new Map(
     game.rosterSpots.map((p) => [p.playerId, `${p.firstName.default} ${p.lastName.default}`]),
@@ -69,37 +100,70 @@ export function extractShots(game: PlayByPlay): Shot[] {
     [game.awayTeam.id, game.awayTeam.abbrev],
   ]);
 
-  return game.plays.filter(isShot).map((play) => {
-    const d = play.details ?? {};
-    const teamId = d.eventOwnerTeamId;
-    const shooterIsHome = teamId === game.homeTeam.id;
-    const shooterId = d.shootingPlayerId ?? d.scoringPlayerId ?? null;
-    const situation = play.situationCode
-      ? decodeSituation(play.situationCode, shooterIsHome)
-      : null;
-    const coords =
-      d.xCoord !== undefined && d.yCoord !== undefined && play.homeTeamDefendingSide
-        ? normalizeCoords(d.xCoord, d.yCoord, shooterIsHome, play.homeTeamDefendingSide)
-        : null;
+  const shots: Shot[] = [];
+  let previous: Play | undefined;
+  let lastShot: { teamId: number | undefined; seconds: number } | undefined;
 
-    return {
-      eventId: play.eventId,
-      period: play.periodDescriptor.number,
-      timeInPeriod: play.timeInPeriod,
-      team: (teamId !== undefined && teamAbbrev.get(teamId)) || "UNK",
-      result: play.typeDescKey as ShotResult,
-      shotType: d.shotType ?? null,
-      shooterId,
-      shooter: shooterId !== null ? (names.get(shooterId) ?? null) : null,
-      goalieId: d.goalieInNetId ?? null,
-      strength: situation?.strength ?? null,
-      emptyNet: situation?.emptyNet ?? false,
-      x: coords?.x ?? null,
-      y: coords?.y ?? null,
-    };
-  });
+  for (const play of game.plays) {
+    if (play.periodDescriptor.periodType === "SO") break;
+    const seconds = gameSeconds(play);
+
+    if (SHOT_TYPES.has(play.typeDescKey)) {
+      const d = play.details ?? {};
+      const teamId = d.eventOwnerTeamId;
+      const shooterIsHome = teamId === game.homeTeam.id;
+      const side = play.homeTeamDefendingSide;
+      const shooterId = d.shootingPlayerId ?? d.scoringPlayerId ?? null;
+      const situation = play.situationCode
+        ? decodeSituation(play.situationCode, shooterIsHome)
+        : null;
+      const coords =
+        d.xCoord !== undefined && d.yCoord !== undefined && side
+          ? normalizeCoords(d.xCoord, d.yCoord, shooterIsHome, side)
+          : null;
+      const geometry = coords ? shotGeometry(coords.x, coords.y) : null;
+
+      const prevDetails = previous?.details;
+      const prevCoords =
+        prevDetails?.xCoord !== undefined && prevDetails.yCoord !== undefined && side
+          ? normalizeCoords(prevDetails.xCoord, prevDetails.yCoord, shooterIsHome, side)
+          : null;
+
+      shots.push({
+        eventId: play.eventId,
+        period: play.periodDescriptor.number,
+        timeInPeriod: play.timeInPeriod,
+        gameSeconds: seconds,
+        team: (teamId !== undefined && teamAbbrev.get(teamId)) || "UNK",
+        result: play.typeDescKey as ShotResult,
+        shotType: d.shotType ?? null,
+        shooterId,
+        shooter: shooterId !== null ? (names.get(shooterId) ?? null) : null,
+        goalieId: d.goalieInNetId ?? null,
+        strength: situation?.strength ?? null,
+        emptyNet: situation?.emptyNet ?? false,
+        x: coords?.x ?? null,
+        y: coords?.y ?? null,
+        distance: geometry ? round1(geometry.distance) : null,
+        angle: geometry ? round1(geometry.angle) : null,
+        rebound:
+          lastShot !== undefined &&
+          lastShot.teamId === teamId &&
+          seconds - lastShot.seconds <= REBOUND_WINDOW_S,
+        rush:
+          previous !== undefined &&
+          !SHOT_TYPES.has(previous.typeDescKey) &&
+          seconds - gameSeconds(previous) <= RUSH_WINDOW_S &&
+          prevCoords !== null &&
+          prevCoords.x < BLUE_LINE_X,
+      });
+      lastShot = { teamId, seconds };
+    }
+    previous = play;
+  }
+  return shots;
 }
 
-function isShot(play: Play): boolean {
-  return SHOT_TYPES.has(play.typeDescKey);
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
 }
