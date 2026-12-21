@@ -81,4 +81,18 @@ export interface Standings {
   standings: StandingsRow[];
 }
 
+export interface ClubScheduleGame {
+  id: number;
+  gameDate: string;
+  /** 1 = preseason, 2 = regular season, 3 = playoffs. */
+  gameType: number;
+  gameState: GameState;
+  awayTeam: TeamRef;
+  homeTeam: TeamRef;
+}
+
+export interface ClubSchedule {
+  games: ClubScheduleGame[];
+}
+
 export const FINAL_STATES: ReadonlySet<GameState> = new Set(["OFF", "FINAL"]);
