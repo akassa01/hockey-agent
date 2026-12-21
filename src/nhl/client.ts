@@ -2,6 +2,7 @@ import type { HttpCache } from "../db/cache.ts";
 import {
   type ClubSchedule,
   FINAL_STATES,
+  type GoalieGameLog,
   type PlayByPlay,
   type PlayerGameLog,
   type PlayerSearchResult,
@@ -107,6 +108,14 @@ export class NhlClient {
   /** One player's games in one regular season, such as "20252026", with box-score stats. */
   playerGameLog(playerId: number, season: string): Promise<PlayerGameLog> {
     return this.getJson<PlayerGameLog>(
+      `${BASE_URL}/player/${playerId}/game-log/${season}/2`,
+      () => 60 * MINUTE,
+    );
+  }
+
+  /** One goalie's games in one regular season, with shots and goals against. */
+  goalieGameLog(playerId: number, season: string): Promise<GoalieGameLog> {
+    return this.getJson<GoalieGameLog>(
       `${BASE_URL}/player/${playerId}/game-log/${season}/2`,
       () => 60 * MINUTE,
     );

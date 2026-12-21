@@ -37,7 +37,7 @@ export const game: PlayByPlay = {
       situationCode: "1451",
       homeTeamDefendingSide: "right",
       typeDescKey: "goal",
-      details: { xCoord: -75, yCoord: 4, shotType: "snap", eventOwnerTeamId: 9, scoringPlayerId: 200 },
+      details: { xCoord: -75, yCoord: 4, shotType: "snap", eventOwnerTeamId: 9, scoringPlayerId: 200, goalieInNetId: 301 },
     },
   ],
 };

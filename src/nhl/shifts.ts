@@ -14,7 +14,11 @@ function periodSeconds(period: number, clock: string): number {
   return (period - 1) * 1200 + min * 60 + sec;
 }
 
-/** Turns a shift chart into shifts on the game clock. Skips goal markers and empty shifts. */
+/**
+ * Turns a shift chart into shifts on the game clock. Skips goal markers and empty shifts.
+ * The NHL sometimes lists a player twice for the same stretch, so overlapping shifts for one
+ * player merge into one.
+ */
 export function parseShifts(chart: ShiftChart): Shift[] {
   const shifts: Shift[] = [];
   for (const row of chart.data) {
@@ -24,7 +28,24 @@ export function parseShifts(chart: ShiftChart): Shift[] {
     if (end <= start) continue;
     shifts.push({ playerId: row.playerId, team: row.teamAbbrev, period: row.period, start, end });
   }
-  return shifts;
+  return mergeOverlaps(shifts);
+}
+
+/** Merges each player's overlapping shifts, keeping the first-seen order of the rest. */
+function mergeOverlaps(shifts: Shift[]): Shift[] {
+  const sorted = shifts
+    .map((shift, index) => ({ shift: { ...shift }, index }))
+    .sort((a, b) => a.shift.playerId - b.shift.playerId || a.shift.start - b.shift.start);
+  const kept: Array<{ shift: Shift; index: number }> = [];
+  for (const item of sorted) {
+    const last = kept.at(-1);
+    if (last && last.shift.playerId === item.shift.playerId && item.shift.start < last.shift.end) {
+      last.shift.end = Math.max(last.shift.end, item.shift.end);
+    } else {
+      kept.push(item);
+    }
+  }
+  return kept.sort((a, b) => a.index - b.index).map((k) => k.shift);
 }
 
 /**
