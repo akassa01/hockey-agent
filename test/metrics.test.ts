@@ -8,6 +8,7 @@ import {
   shooterLines,
   teamCounts,
 } from "../src/metrics/shotMetrics.ts";
+import { expectedGoal, FEATURE_NAMES, shotFeatures, usesLogisticModel, type XgModel } from "../src/metrics/xg.ts";
 
 function shot(overrides: Partial<ScoredShot>): ScoredShot {
   return {
@@ -28,6 +29,8 @@ function shot(overrides: Partial<ScoredShot>): ScoredShot {
     distance: 19,
     angle: 0,
     rebound: false,
+    reboundOf: null,
+    reboundGap: null,
     rush: false,
     xg: 0.1,
     ...overrides,
@@ -130,5 +133,47 @@ describe("auc", () => {
   it("is 1 for a perfect ranking and 0.5 for ties", () => {
     expect(auc([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1])).toBe(1);
     expect(auc([0.5, 0.5, 0.5, 0.5], [0, 1, 0, 1])).toBe(0.5);
+  });
+});
+
+describe("expectedGoal", () => {
+  const model: XgModel = {
+    version: 2,
+    features: FEATURE_NAMES,
+    coefficients: FEATURE_NAMES.map(() => 0),
+    emptyNetRate: 0.55,
+  };
+
+  it("gives empty-net shots the flat empty-net rate", () => {
+    const s = shot({ emptyNet: true, strength: "5v6" });
+    expect(usesLogisticModel(s)).toBe(false);
+    expect(expectedGoal(model, s)).toBe(0.55);
+  });
+
+  it("scores other unblocked shots with the logistic model", () => {
+    expect(expectedGoal(model, shot({}))).toBe(0.5);
+  });
+
+  it("gives blocked shots no value", () => {
+    expect(expectedGoal(model, shot({ result: "blocked-shot" }))).toBeNull();
+  });
+
+  it("rejects a model trained on different features", () => {
+    expect(() => expectedGoal({ ...model, features: ["intercept"] }, shot({}))).toThrow("Retrain");
+  });
+
+  it("splits rebounds by the attempt they follow and how fast", () => {
+    const at = (name: string) => FEATURE_NAMES.indexOf(name as (typeof FEATURE_NAMES)[number]);
+    const quick = shotFeatures(shot({ rebound: true, reboundOf: "shot-on-goal", reboundGap: 1 }));
+    const slow = shotFeatures(shot({ rebound: true, reboundOf: "shot-on-goal", reboundGap: 2 }));
+    const miss = shotFeatures(shot({ rebound: true, reboundOf: "missed-shot", reboundGap: 1 }));
+    expect([quick[at("rebound_save_quick")], quick[at("rebound_save")]]).toEqual([1, 0]);
+    expect([slow[at("rebound_save_quick")], slow[at("rebound_save")]]).toEqual([0, 1]);
+    expect(miss[at("rebound_miss")]).toBe(1);
+  });
+
+  it("bends the distance slope past each knot", () => {
+    const f = shotFeatures(shot({ distance: 40 }));
+    expect(f.slice(1, 6)).toEqual([4, 3, 2, 0.5, 0]);
   });
 });

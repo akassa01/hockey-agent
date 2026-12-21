@@ -97,6 +97,8 @@ describe("extractShots", () => {
       distance: 50.2,
       angle: 44.2,
       rebound: false,
+      reboundOf: null,
+      reboundGap: null,
       rush: false,
     });
   });
@@ -143,11 +145,17 @@ describe("rebound and rush flags", () => {
   });
 
   it("flags a rebound for the same team within 3 seconds", () => {
-    expect(shots[1]).toMatchObject({ eventId: 12, rebound: true, rush: false });
+    expect(shots[1]).toMatchObject({
+      eventId: 12,
+      rebound: true,
+      reboundOf: "shot-on-goal",
+      reboundGap: 2,
+      rush: false,
+    });
   });
 
   it("doesn't flag the other team's quick reply as a rebound", () => {
-    expect(shots[2]).toMatchObject({ eventId: 13, rebound: false });
+    expect(shots[2]).toMatchObject({ eventId: 13, rebound: false, reboundOf: null, reboundGap: null });
   });
 
   it("skips the shootout", () => {

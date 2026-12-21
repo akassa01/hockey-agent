@@ -40,6 +40,10 @@ export interface Shot {
   angle: number | null;
   /** The same team took a shot attempt in the previous 3 seconds. */
   rebound: boolean;
+  /** For a rebound, the result of the attempt it followed. Otherwise null. */
+  reboundOf: ShotResult | null;
+  /** For a rebound, whole seconds since the attempt it followed. Otherwise null. */
+  reboundGap: number | null;
   /** The previous event, within 4 seconds, happened outside the offensive zone. */
   rush: boolean;
 }
@@ -102,7 +106,7 @@ export function extractShots(game: PlayByPlay): Shot[] {
 
   const shots: Shot[] = [];
   let previous: Play | undefined;
-  let lastShot: { teamId: number | undefined; seconds: number } | undefined;
+  let lastShot: { teamId: number | undefined; seconds: number; result: ShotResult } | undefined;
 
   for (const play of game.plays) {
     if (play.periodDescriptor.periodType === "SO") break;
@@ -123,6 +127,14 @@ export function extractShots(game: PlayByPlay): Shot[] {
           : null;
       const geometry = coords ? shotGeometry(coords.x, coords.y) : null;
 
+      const result = play.typeDescKey as ShotResult;
+      const reboundGap =
+        lastShot !== undefined &&
+        lastShot.teamId === teamId &&
+        seconds - lastShot.seconds <= REBOUND_WINDOW_S
+          ? seconds - lastShot.seconds
+          : null;
+
       const prevDetails = previous?.details;
       const prevCoords =
         prevDetails?.xCoord !== undefined && prevDetails.yCoord !== undefined && side
@@ -135,7 +147,7 @@ export function extractShots(game: PlayByPlay): Shot[] {
         timeInPeriod: play.timeInPeriod,
         gameSeconds: seconds,
         team: (teamId !== undefined && teamAbbrev.get(teamId)) || "UNK",
-        result: play.typeDescKey as ShotResult,
+        result,
         shotType: d.shotType ?? null,
         shooterId,
         shooter: shooterId !== null ? (names.get(shooterId) ?? null) : null,
@@ -146,10 +158,9 @@ export function extractShots(game: PlayByPlay): Shot[] {
         y: coords?.y ?? null,
         distance: geometry ? round1(geometry.distance) : null,
         angle: geometry ? round1(geometry.angle) : null,
-        rebound:
-          lastShot !== undefined &&
-          lastShot.teamId === teamId &&
-          seconds - lastShot.seconds <= REBOUND_WINDOW_S,
+        rebound: reboundGap !== null,
+        reboundOf: reboundGap !== null ? lastShot!.result : null,
+        reboundGap,
         rush:
           previous !== undefined &&
           !SHOT_TYPES.has(previous.typeDescKey) &&
@@ -157,7 +168,7 @@ export function extractShots(game: PlayByPlay): Shot[] {
           prevCoords !== null &&
           prevCoords.x < BLUE_LINE_X,
       });
-      lastShot = { teamId, seconds };
+      lastShot = { teamId, seconds, result };
     }
     previous = play;
   }
