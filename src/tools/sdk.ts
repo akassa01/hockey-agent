@@ -10,7 +10,7 @@ export function createNhlSdkServer(client: NhlClient) {
   return {
     server: createSdkMcpServer({
       name: SDK_SERVER_NAME,
-      version: "0.2.0",
+      version: "0.3.0",
       alwaysLoad: true,
       tools: specs.map((spec) =>
         tool(spec.name, spec.description, spec.inputSchema, (args) => runTool(spec, args), {
